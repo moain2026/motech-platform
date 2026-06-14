@@ -564,7 +564,7 @@ function app(){
       try{
         const r=await this.authFetch('/api/clients/'+c.id+'/connection');
         if(!r.ok){this.toast('تعذّر جلب معلومات الاتصال','error');return}
-        const j=await r.json(); j.name=c.name; this.conn=j;
+        const j=await r.json(); j.name=c.name; j.id=c.id; this.conn=j;
       }catch(e){this.toast('خطأ في الاتصال','error')}
     },
     async rotate(c){try{await this.authFetch('/api/clients/'+c.id+'/rotate-key',{method:'POST'});this.toast('تم طلب تدوير المفتاح','info');this.refresh()}catch(e){}},
@@ -602,6 +602,9 @@ function app(){
         }
         this.copyFeedback();
         this.toast('✅ تم النسخ','success');
+        // record a REAL copy (only when copying from the connection modal) so the
+        // activity feed reflects actual copies, not every modal open.
+        if(this.conn && this.conn.id){ this.authFetch('/api/clients/'+this.conn.id+'/connection/copied',{method:'POST'}).catch(()=>{}); }
       }catch(e){ this.toast('تعذّر النسخ — انسخ يدوياً','error'); }
     },
     // تأكيد حسّي عند النسخ: صوت قصير + اهتزاز (لو مدعوم)

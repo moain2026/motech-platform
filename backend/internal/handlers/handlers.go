@@ -4,6 +4,7 @@ package handlers
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -82,6 +83,32 @@ func effectiveStatus(stored string, lastSeen *time.Time) string {
 func hashToken(t string) string {
 	sum := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(sum[:])
+}
+
+// getNetbirdLink loads a client's NetBird link with EXPLICIT columns (never
+// SELECT *), so adding a column via a future migration can't silently break the
+// scan. Returns (nil, nil) when the client has no link row yet. Errors are
+// returned (not swallowed) so callers can log/surface them.
+//
+// This is the single source of truth for reading netbird_links; it replaced
+// three copies of `SELECT * ... ; _ = h.DB.Get(&nb, ...)` that swallowed errors
+// and caused the Connection endpoint to report <netbird-ip-pending> when the
+// struct fell out of sync with the table (root cause, 2026-06-15).
+func (h *Handler) getNetbirdLink(clientID string) (*models.NetbirdLink, error) {
+	var nb models.NetbirdLink
+	err := h.DB.Get(&nb, `
+		SELECT client_id, peer_id, setup_key_ref, setup_key_full, group_id,
+		       created_at,
+		       COALESCE(ssh_enabled,false) AS ssh_enabled,
+		       COALESCE(ssh_applied,false) AS ssh_applied
+		FROM netbird_links WHERE client_id=$1`, clientID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &nb, nil
 }
 
 func (h *Handler) logActivity(actor, action string, clientID *string, meta map[string]any) {
@@ -239,11 +266,13 @@ func (h *Handler) ListClients(w http.ResponseWriter, r *http.Request) {
 	live := h.NB.PeerLiveStatus()
 	peerIPs := map[string]string{} // clientID -> netbird ip
 	if len(cs) > 0 {
-		rows, _ := h.DB.Query(`SELECT client_id, COALESCE(peer_id,'') FROM netbird_links`)
-		if rows != nil {
+		rows, err := h.DB.Query(`SELECT client_id, COALESCE(peer_id,'') FROM netbird_links`)
+		if err != nil {
+			log.Printf("ListClients: load peer ips: %v", err)
+		} else {
 			for rows.Next() {
 				var cid, pip string
-				if rows.Scan(&cid, &pip) == nil {
+				if scanErr := rows.Scan(&cid, &pip); scanErr == nil {
 					peerIPs[cid] = pip
 				}
 			}
@@ -420,10 +449,12 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	var nb models.NetbirdLink
-	_ = h.DB.Get(&nb, `SELECT * FROM netbird_links WHERE client_id=$1`, id)
+	nb, nbErr := h.getNetbirdLink(id)
+	if nbErr != nil {
+		log.Printf("Connection: load netbird link for %s: %v", id, nbErr)
+	}
 	ip := "<netbird-ip-pending>"
-	if nb.PeerID != nil && *nb.PeerID != "" {
+	if nb != nil && nb.PeerID != nil && *nb.PeerID != "" {
 		ip = *nb.PeerID
 	}
 	var pubKey string
@@ -436,7 +467,9 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 			privKey = string(dec)
 		}
 	}
-	h.logActivity(actorOf(r), "client.connection_copied", &id, nil)
+	// NOTE: intentionally NO activity log here. This is a GET that fires on every
+	// modal open / refresh, so logging "copied" here inflated the feed with phantom
+	// rows. Real copy actions are recorded via the dedicated CopyEvent endpoint.
 
 	// Primary access = NetBird's BUILT-IN SSH (machine-identity). It works over
 	// the mesh on the standard port, needs NO private key file, and avoids the
@@ -496,6 +529,20 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 		"ready":         ready,
 		"note":         "الأساس: NetBird SSH المدمج (machine-identity، بلا مفتاح). يتطلب تفعيل ssh_enabled للجهاز + الاتصال من جهاز منضمّ لنفس شبكة NetBird.",
 	})
+}
+
+// CopyEvent records that an admin actually copied a client's connection info
+// (clicked a copy button). The dashboard calls this on click, so the activity
+// feed reflects real copies instead of every modal open (see Connection note).
+func (h *Handler) CopyEvent(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var exists bool
+	if err := h.DB.Get(&exists, `SELECT EXISTS(SELECT 1 FROM clients WHERE id=$1)`, id); err != nil || !exists {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	h.logActivity(actorOf(r), "client.connection_copied", &id, nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // shortID returns the first 8 chars of a UUID for friendly file names.
@@ -578,12 +625,14 @@ func (h *Handler) PrivateKey(w http.ResponseWriter, r *http.Request) {
 // DisableClient disables a client and revokes NetBird access.
 func (h *Handler) DisableClient(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var nb models.NetbirdLink
-	_ = h.DB.Get(&nb, `SELECT * FROM netbird_links WHERE client_id=$1`, id)
+	nb, nbErr := h.getNetbirdLink(id)
+	if nbErr != nil {
+		log.Printf("DisableClient: load netbird link for %s: %v", id, nbErr)
+	}
 	// CRITICAL: disabling must actually CUT access by removing the NetBird peer,
 	// not just flip the status. Log failures (don't swallow) so a peer that
 	// can't be removed is visible instead of leaving access silently open.
-	if nb.PeerID != nil && *nb.PeerID != "" {
+	if nb != nil && nb.PeerID != nil && *nb.PeerID != "" {
 		if err := h.NB.DeletePeer(*nb.PeerID); err != nil {
 			log.Printf("WARN disable: failed to delete netbird peer %q for client %s: %v", *nb.PeerID, id, err)
 		} else {
@@ -603,14 +652,16 @@ func (h *Handler) DisableClient(w http.ResponseWriter, r *http.Request) {
 // DeleteClient removes a client entirely.
 func (h *Handler) DeleteClient(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var nb models.NetbirdLink
-	_ = h.DB.Get(&nb, `SELECT * FROM netbird_links WHERE client_id=$1`, id)
+	nb, nbErr := h.getNetbirdLink(id)
+	if nbErr != nil {
+		log.Printf("DeleteClient: load netbird link for %s: %v", id, nbErr)
+	}
 	// Revoke the peer (kills access) AND delete the setup key (keeps the NetBird
 	// setup-keys list clean — one-off keys linger there otherwise).
-	if nb.PeerID != nil {
+	if nb != nil && nb.PeerID != nil {
 		_ = h.NB.DeletePeer(*nb.PeerID)
 	}
-	if nb.SetupKeyRef != nil {
+	if nb != nil && nb.SetupKeyRef != nil {
 		_ = h.NB.DeleteSetupKey(*nb.SetupKeyRef)
 	}
 	if _, err := h.DB.Exec(`DELETE FROM clients WHERE id=$1`, id); err != nil {

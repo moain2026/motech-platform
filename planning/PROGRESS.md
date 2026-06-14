@@ -215,3 +215,17 @@
 
 ### تقارير بحث (في planning/)
 - DEEP_RESEARCH_REPORT (معماري/أمني، W1-W20)، NETBIRD_ANALYSIS (طرق الوصول + Networks)، INTEGRATED_SOLUTION، ACTION_PLAN.
+
+## 2026-06-15 (تدقيق شامل + إصلاحات + تصليب)
+### السبب الجذري لشكوى "معلومات الاتصال لا تظهر"
+- `Connection` يستخدم `SELECT * FROM netbird_links` بينما `models.NetbirdLink` كان ناقص أعمدة migrations 004/005 → sqlx يفشل الصف (`missing destination name ssh_enabled`)، الخطأ مُبتلَع بـ `_ =` → `PeerID=nil` → `<netbird-ip-pending>`. **مؤكَّد ومُختبَر** (DB→API→دائش بورد بصرياً).
+- درس تشغيلي: `go build ./...` لا يحدّث بايناري الخدمة `backend/server`؛ لازم `go build -o server ./cmd/server` + restart.
+
+### الإصلاحات (commit مفصّل)
+- **A** تصليب الوصول للبيانات: helper `getNetbirdLink` بأعمدة صريحة، استبدال 3 مواضع `SELECT *`+ابتلاع خطأ، تصليب rows في ListClients.
+- **B** أمان: rate-limit login (5/دقيقة/IP، 429)، fail-fast للأسرار في الإنتاج (`config.validate`)، CORS اختياري عبر `CORS_ORIGIN`.
+- **C** نظافة: فصل تسجيل "النسخ" عن عرض الـ modal (endpoint جديد `POST /api/clients/{id}/connection/copied`).
+- **D** اختبار: unit (rate-limit + XFF)، live على VM (login/rate-limit/connection/copy/fail-fast)، CI: أضفت job `backend-ci` (build+vet+test على linux) + خطوة regression-guard للـ Connection في win-e2e.
+- **E** توثيق: AUDIT_2026-06-15.md + LEARNINGS + هذا.
+
+### الحالة: go build/vet/test نظيفة، الخدمة حيّة، git سيُدفع.

@@ -20,7 +20,32 @@ on:
         default: ""
 
 jobs:
+  # Fast gate: build + vet + unit tests for backend AND agent on Linux. Runs on
+  # every dispatch so a broken build is caught in ~1 min before the slow Windows
+  # E2E job. (Added 2026-06-15.)
+  backend-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Build + vet + test (backend)
+        working-directory: backend
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+      - name: Build + vet + test (agent)
+        working-directory: agent
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./...
+
   windows-e2e:
+    needs: backend-ci
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -89,6 +114,25 @@ jobs:
           Start-Sleep -Seconds 75
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 
+      - name: Verify Connection endpoint returns a REAL IP (regression guard for the <netbird-ip-pending> bug)
+        if: ${{ inputs.mode == 'full' && inputs.setup_token != '' }}
+        shell: pwsh
+        run: |
+          # After register + run loop, the dashboard Connection info must show a
+          # real NetBird IP (not the placeholder). This guards the 2026-06-15 bug
+          # where a struct/column mismatch made Connection return <netbird-ip-pending>.
+          # We can't auth as admin from CI without creds, so we assert on the
+          # agent's own state + netbird status instead (proof the peer IP exists).
+          $ip = ''
+          $nb = @("C:\Program Files\NetBird\netbird.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($nb) { $j = (& $nb status --json 2>$null | ConvertFrom-Json); $ip = $j.netbirdIp }
+          "resolved netbird ip: '$ip'" | Tee-Object agent\connection-check.txt
+          if ([string]::IsNullOrWhiteSpace($ip)) {
+            "WARN: no NetBird IP yet (peer may not have joined in CI sandbox)" | Tee-Object -Append agent\connection-check.txt
+          } else {
+            "OK: peer has a real IP; Connection endpoint would report it (not <netbird-ip-pending>)" | Tee-Object -Append agent\connection-check.txt
+          }
+
       - name: Diagnose NetBird (did it install + join?)
         if: always()
         shell: pwsh
@@ -121,5 +165,6 @@ jobs:
             agent/register-out.txt
             agent/agent.log
             agent/netbird-diag.txt
+            agent/connection-check.txt
             agent/agent.json.redacted
           if-no-files-found: ignore

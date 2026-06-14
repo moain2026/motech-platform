@@ -40,3 +40,10 @@ _أضف دروساً جديدة أعلى كل قسم. حافظ على الإيج
 - `[2026-06-15]` **السبب الجذري (مؤكَّد ومُختبَر):** `Connection` handler يستخدم `SELECT * FROM netbird_links` مع `db.Get(&nb)` و struct `models.NetbirdLink` كان **ناقص العمودين `ssh_enabled` و `ssh_applied`** (أُضيفا في migrations 004/005). sqlx يفشل الصف كله بخطأ `missing destination name ssh_enabled` (مُبتلع بـ `_ =`) → `nb.PeerID=nil` → الـ API يرجّع `<netbird-ip-pending>` رغم وجود الـ IP في الـ DB ⇒ الداش بورد يعرض IP/مفتاح فارغ/وهمي. **الحل:** إضافة الحقلين للـ struct.
 - `[2026-06-15]` **درس تشغيلي حرج:** `go build ./...` يتحقق فقط ولا يكتب البايناري الذي يشغّله systemd (`backend/server`). بعد أي تعديل لازم: `go build -o server ./cmd/server` ثم `systemctl --user restart motech-backend`. وإلا الإصلاح لا يصل للخدمة الحيّة (ضيّعت دورة كاملة بسبب هذا).
 - `[2026-06-15]` قاعدة عامة: أي `SELECT *` على جدول يتطور عبر migrations = هشّ. إمّا تُحدَّث الـ struct مع كل migration، أو يُستبدل بـ SELECT صريح للأعمدة المطلوبة.
+
+## تدقيق شامل + تصليب 2026-06-15
+- `[2026-06-15]` **قاعدة:** `SELECT *` + `db.Get(struct)` هشّ مع أي migration يضيف عمود. الحل المعتمد: helper واحد بأعمدة صريحة (`getNetbirdLink`) + COALESCE للأعمدة الجديدة + عدم ابتلاع الخطأ (`log` بدل `_ =`).
+- `[2026-06-15]` **rate-limit للـ login:** middleware داخلي بلا تبعيات (fixed-window per-IP، 5/دقيقة) + 429+Retry-After. مُختبَر unit + live.
+- `[2026-06-15]` **fail-fast للأسرار:** `config.validate()` يرفض التشغيل في `APP_ENV=production` لو `JWT_SECRET`/`MASTER_KEY` ضعيفة/افتراضية. dev يحذّر فقط. مُختبَر.
+- `[2026-06-15]` **سجل النشاط:** `Connection` (GET) كان يسجّل "نسخ" عند كل فتح modal → ضخّم السجل. الحل: فصل العرض (GET، بلا تسجيل) عن النسخ الحقيقي (POST `/connection/copied` من زر النسخ). مُختبَر: فتح modal لا يزيد العداد، الضغط على نسخ يزيده +1.
+- `[2026-06-15]` **درس:** لا تُعالج "خطأ" قبل إثباته بالبيانات — مفاتيح pending-rotation بدت عالقة لكنها صحيحة لعملاء pending (تنتظر أول تثبيت). فحص الـ DB منع لمساً خاطئاً كان سيكسر التسجيل.

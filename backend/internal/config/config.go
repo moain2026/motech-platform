@@ -20,7 +20,15 @@ type Config struct {
 	Port             string // HTTP listen port
 	SeedAdminEmail   string // first admin seeded if none exists
 	SeedAdminPass    string
+	Env              string // "production" enables strict secret validation
+	CORSOrigin       string // if set, allow this cross-origin (else same-origin only)
 }
+
+// known weak/default values that MUST NOT be used in production.
+const (
+	defaultJWTSecret = "insecure-dev-secret"
+	defaultMasterKey = "dev-master-key-32bytes-aes256gcm-0123"
+)
 
 // Load reads a .env file (if present) into the process environment, then
 // builds a Config. It fails fast when DATABASE_URL is missing.
@@ -38,11 +46,43 @@ func Load() (*Config, error) {
 		Port:            getOr("PORT", "8080"),
 		SeedAdminEmail:  getOr("SEED_ADMIN_EMAIL", "admin@motech.local"),
 		SeedAdminPass:   getOr("SEED_ADMIN_PASSWORD", "admin123"),
+		Env:             strings.ToLower(getOr("APP_ENV", "development")),
+		CORSOrigin:      os.Getenv("CORS_ORIGIN"),
 	}
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required (set it in .env or the environment)")
 	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// validate refuses to start with insecure defaults when APP_ENV=production.
+// In development the weak defaults are allowed (convenience) but a warning is
+// printed. This is fail-fast: a misconfigured production deploy stops instead
+// of silently running with globally-known secrets (forgeable JWTs / decryptable
+// keys).
+func (c *Config) validate() error {
+	prod := c.Env == "production" || c.Env == "prod"
+	weak := []string{}
+	if c.JWTSecret == defaultJWTSecret || len(c.JWTSecret) < 24 {
+		weak = append(weak, "JWT_SECRET (use a long random value, >=24 chars)")
+	}
+	if c.MasterKey == defaultMasterKey || len(c.MasterKey) < 24 {
+		weak = append(weak, "MOTECH_KEY_ENCRYPTION_KEY (use a strong 32-byte value)")
+	}
+	if c.SeedAdminPass == "admin123" {
+		weak = append(weak, "SEED_ADMIN_PASSWORD (change the default)")
+	}
+	if len(weak) == 0 {
+		return nil
+	}
+	if prod {
+		return fmt.Errorf("insecure configuration in production — fix: %s", strings.Join(weak, "; "))
+	}
+	fmt.Printf("WARNING: insecure default config (OK for dev, MUST fix for production): %s\n", strings.Join(weak, "; "))
+	return nil
 }
 
 // NetbirdMock reports whether NetBird runs in mock mode (no real token).

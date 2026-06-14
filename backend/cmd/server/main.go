@@ -16,6 +16,7 @@ import (
 	"motech-platform/backend/internal/config"
 	"motech-platform/backend/internal/db"
 	"motech-platform/backend/internal/handlers"
+	mtware "motech-platform/backend/internal/middleware"
 	"motech-platform/backend/internal/netbird"
 )
 
@@ -47,9 +48,14 @@ func main() {
 	h := handlers.New(conn, cfg, am, nb)
 	r := chi.NewRouter()
 	r.Use(middleware.Logger, middleware.Recoverer)
+	if cfg.CORSOrigin != "" {
+		r.Use(mtware.CORS(cfg.CORSOrigin))
+		log.Println("CORS: allowing origin", cfg.CORSOrigin)
+	}
 
 	r.Get("/health", h.Health)
-	r.Post("/api/auth/login", h.Login)
+	// Brute-force protection: 5 login attempts per minute per client IP.
+	r.With(mtware.RateLimitByIP(5, time.Minute)).Post("/api/auth/login", h.Login)
 	r.Post("/api/agent/register", h.AgentRegister)
 	// public install page (one-time token in URL is the only secret)
 	r.Get("/setup/{token}", h.SetupPage)
@@ -70,6 +76,7 @@ func main() {
 		g.Get("/api/clients/{id}", h.GetClient)
 		g.Put("/api/clients/{id}", h.UpdateClient)
 		g.Get("/api/clients/{id}/connection", h.Connection)
+		g.Post("/api/clients/{id}/connection/copied", h.CopyEvent)
 		g.Get("/api/clients/{id}/private-key", h.PrivateKey)
 		g.Post("/api/clients/{id}/rotate-key", h.RotateKey)
 		g.Post("/api/clients/{id}/disable", h.DisableClient)
