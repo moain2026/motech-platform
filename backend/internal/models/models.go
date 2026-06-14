@@ -56,6 +56,13 @@ type NetbirdLink struct {
 	SetupKeyFull *string  `db:"setup_key_full" json:"-"`
 	GroupID     *string   `db:"group_id" json:"group_id,omitempty"`
 	CreatedAt   time.Time `db:"created_at" json:"created_at"`
+	// SSHEnabled/SSHApplied added in migrations 004 & 005. They MUST be present
+	// here or `SELECT * FROM netbird_links` fails the whole scan (sqlx: "missing
+	// destination name ssh_enabled"), which silently nilled PeerID and made the
+	// Connection endpoint return "<netbird-ip-pending>" even when the peer IP
+	// was set. (Root cause of: connection info / IP not showing in dashboard.)
+	SSHEnabled  bool      `db:"ssh_enabled" json:"ssh_enabled"`
+	SSHApplied  bool      `db:"ssh_applied" json:"ssh_applied"`
 }
 
 // ActivityLog is one audit-trail entry.

@@ -35,3 +35,8 @@ _أضف دروساً جديدة أعلى كل قسم. حافظ على الإيج
 - `[2026-06-09]` Windows OpenSSH default shell = PowerShell منذ 2019 → يعيد تفسير الاقتباس مرتين. للأتمتة: اضبط DefaultShell=cmd عبر HKLM\SOFTWARE\OpenSSH.
 - `[2026-06-09]` لوميض النوافذ صفر: ابنِ نسخة الخدمة بـ `-H windowsgui` (مو بس CREATE_NO_WINDOW للأطفال). cmd/agent حالياً console subsystem.
 - `[2026-06-09]` ACL بالأسماء ('Administrators') يكسر على ويندوز غير الإنجليزي → استخدم SID (*S-1-5-32-544 / *S-1-5-18). حرج لقاعدة عملاء عربية.
+
+## معلومات الاتصال (IP/المفاتيح) لا تظهر في الداش بورد — أُصلح 2026-06-15
+- `[2026-06-15]` **السبب الجذري (مؤكَّد ومُختبَر):** `Connection` handler يستخدم `SELECT * FROM netbird_links` مع `db.Get(&nb)` و struct `models.NetbirdLink` كان **ناقص العمودين `ssh_enabled` و `ssh_applied`** (أُضيفا في migrations 004/005). sqlx يفشل الصف كله بخطأ `missing destination name ssh_enabled` (مُبتلع بـ `_ =`) → `nb.PeerID=nil` → الـ API يرجّع `<netbird-ip-pending>` رغم وجود الـ IP في الـ DB ⇒ الداش بورد يعرض IP/مفتاح فارغ/وهمي. **الحل:** إضافة الحقلين للـ struct.
+- `[2026-06-15]` **درس تشغيلي حرج:** `go build ./...` يتحقق فقط ولا يكتب البايناري الذي يشغّله systemd (`backend/server`). بعد أي تعديل لازم: `go build -o server ./cmd/server` ثم `systemctl --user restart motech-backend`. وإلا الإصلاح لا يصل للخدمة الحيّة (ضيّعت دورة كاملة بسبب هذا).
+- `[2026-06-15]` قاعدة عامة: أي `SELECT *` على جدول يتطور عبر migrations = هشّ. إمّا تُحدَّث الـ struct مع كل migration، أو يُستبدل بـ SELECT صريح للأعمدة المطلوبة.
