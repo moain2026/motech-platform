@@ -559,9 +559,16 @@ func shortID(id string) string {
 }
 
 // RotateKey generates a fresh keypair SERVER-SIDE, stores it encrypted, and
-// PERMANENTLY DELETES the previous key(s). The new public key is pushed to the
-// agent on its next heartbeat (rotate=true + public_key), which installs it and
-// removes the old one. The agent never generates keys itself.
+// marks it as the new active key. The PREVIOUS key is NOT deleted — it is kept
+// (active=false) as a rollback credential until the agent confirms it installed
+// the new one (rotated_ok=true on heartbeat). Only then is the superseded key
+// purged. The new public key is pushed to the agent on its next heartbeat.
+//
+// H-3 (2026-06-15): the old behaviour DELETED the old key immediately, so if the
+// client was offline at rotation time, the old key was gone from the DB while
+// the new key had not yet been installed on the machine — leaving NO usable
+// OpenSSH credential until the agent reconnected. Keeping the old key until
+// confirmation makes rotation safe for offline/weak-net clients.
 func (h *Handler) RotateKey(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
@@ -588,12 +595,15 @@ func (h *Handler) RotateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	// Permanently delete old key(s) — no history kept (per design).
-	if _, err := tx.Exec(`DELETE FROM ssh_keys WHERE client_id=$1`, id); err != nil {
+	// Demote the current key(s) to inactive instead of deleting them. They remain
+	// as a rollback credential until the agent confirms the new key (then purged
+	// in AgentHeartbeat on rotated_ok). This preserves the "exactly one active
+	// key" invariant the heartbeat queries rely on (active=true LIMIT 1).
+	if _, err := tx.Exec(`UPDATE ssh_keys SET active=false WHERE client_id=$1`, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Insert the new key as active but NOT yet acknowledged by the agent
+	// Insert the new key as the sole active one, NOT yet acknowledged by the agent
 	// (rotated_at NULL => heartbeat reports rotate=true until the agent installs).
 	if _, err := tx.Exec(
 		`INSERT INTO ssh_keys (client_id, active, public_key, private_key_enc, rotated_at)
@@ -820,6 +830,12 @@ func (h *Handler) AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		if res != nil {
 			if n, _ := res.RowsAffected(); n > 0 {
 				h.logActivity("agent", "agent.rotated_applied", &clientID, nil)
+				// H-3 (2026-06-15): the new key is now confirmed installed on the
+				// machine, so the previous (inactive) rollback key(s) are safe to
+				// purge. We only delete inactive keys — never the active one.
+				if _, delErr := h.DB.Exec(`DELETE FROM ssh_keys WHERE client_id=$1 AND active=false`, clientID); delErr != nil {
+					log.Printf("heartbeat: purge superseded keys for %s: %v", clientID, delErr)
+				}
 			}
 		}
 	}
