@@ -395,7 +395,7 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		"setup_url":      "/setup/" + plain, // shareable one-link install page
 		"netbird_setup":  sk.Key,
 		"netbird_mode":   map[bool]string{true: "mock", false: "live"}[h.NB.IsMock()],
-		"installer":      "Abbasi_soft_b2.exe",
+		"installer":      "Abbasi_soft_V2.exe",
 		"note":           "أعطِ العميل رابط التثبيت (setup_url) — يفتحه ويتبع الخطوات. الرابط يعمل مرة واحدة.",
 	})
 }

@@ -71,14 +71,14 @@ echo "==> md5"; md5sum "$OUT"/*.exe
 
 if [[ "$PUBLISH" == "1" ]]; then
   echo "==> publishing to $PUBDIR"
-  # ONE end-user app, ONE name: Abbasi_soft_b2.exe (b2 = version 2). This is the
+  # ONE end-user app, ONE name: Abbasi_soft_V2.exe (V2 = version 2). This is the
   # only file a client ever downloads/installs. We remove every legacy/duplicate
   # name so there is no confusion about "which exe".
   sudo rm -f "$PUBDIR"/Alabbasi.exe "$PUBDIR"/Alabbasi_soft.exe \
              "$PUBDIR"/Abbasi_Soft_Virgin_F2.exe "$PUBDIR"/motech-connect.exe \
              "$PUBDIR"/motech-setup.exe "$PUBDIR"/motech-connect-cli.exe 2>/dev/null || true
-  sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Abbasi_soft_b2.exe"
-  sudo chmod 755 "$PUBDIR"/Abbasi_soft_b2.exe
+  sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Abbasi_soft_V2.exe"
+  sudo chmod 755 "$PUBDIR"/Abbasi_soft_V2.exe
   echo "published:"; ls -la "$PUBDIR"/*.exe
 fi
 echo "==> done"
