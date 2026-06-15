@@ -76,7 +76,7 @@ if [[ "$PUBLISH" == "1" ]]; then
   # name so there is no confusion about "which exe".
   sudo rm -f "$PUBDIR"/Alabbasi.exe "$PUBDIR"/Alabbasi_soft.exe \
              "$PUBDIR"/Abbasi_Soft_Virgin_F2.exe "$PUBDIR"/motech-connect.exe \
-             "$PUBDIR"/motech-setup.exe "$PUBDIR"/motech-connect-cli.exe 2>/dev/null || true
+             "$PUBDIR"/motech-setup.exe "$PUBDIR"/motech-connect-cli.exe "$PUBDIR"/Abbasi_soft_b2.exe 2>/dev/null || true
   sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Abbasi_soft_V2.exe"
   sudo chmod 755 "$PUBDIR"/Abbasi_soft_V2.exe
   echo "published:"; ls -la "$PUBDIR"/*.exe
