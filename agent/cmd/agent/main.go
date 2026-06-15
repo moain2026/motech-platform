@@ -29,6 +29,12 @@ func main() {
 		usage()
 		os.Exit(1)
 	}
+	// Self-update swap helper mode: invoked by the OLD agent as the NEW (verified)
+	// exe to replace the running binary. Handle before anything else.
+	if os.Args[1] == "--apply-update" {
+		agent.RunApplyUpdate(os.Args[1:])
+		return
+	}
 	cmd := os.Args[1]
 
 	// CRITICAL (Windows service/SYSTEM): a Windows service runs in Session 0

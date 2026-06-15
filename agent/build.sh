@@ -36,11 +36,15 @@ PFX="$SIGNDIR/cert.pfx"          # optional real CA cert (takes precedence)
 [[ -f "$CHAIN" ]] && CRT="$CHAIN"
 TS_URL="http://timestamp.digicert.com"
 
-echo "==> building windows binaries"
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "$OUT/motech-setup.exe" ./cmd/setup
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "$OUT/motech-connect-cli.exe" ./cmd/agent
+# Version is injected into the binary via ldflags so the agent can report it and
+# the auto-updater can compare. Override with: VERSION=2.1.0 ./build.sh
+VERSION="${VERSION:-2.0.0}"
+VERFLAG="-X motech-platform/agent/internal/agent.Version=$VERSION"
+echo "==> building windows binaries (version $VERSION)"
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w $VERFLAG" -o "$OUT/motech-setup.exe" ./cmd/setup
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w $VERFLAG" -o "$OUT/motech-connect-cli.exe" ./cmd/agent
 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 \
-  go build -ldflags="-H windowsgui -s -w" -o "$OUT/motech-connect.exe" ./cmd/gui
+  go build -ldflags="-H windowsgui -s -w $VERFLAG" -o "$OUT/motech-connect.exe" ./cmd/gui
 
 sign_one() {
   local f="$1"

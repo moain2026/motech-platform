@@ -474,6 +474,10 @@ func (a *Agent) ensureJoined() {
 // This is idempotent: if rotate stays true (server hasn't acked yet) we keep
 // sending rotated_ok without re-generating the key.
 func (a *Agent) applyCommands(cmds map[string]any) {
+	// Self-update has priority: if the backend advertises a newer, signed release
+	// we verify and swap (this may exit the process to let the swap helper run).
+	a.maybeSelfUpdate(cmds)
+
 	if b, _ := cmds["disabled"].(bool); b {
 		log.Println("server says DISABLED — removing access & leaving mesh")
 		if p, err := exec.LookPath("netbird"); err == nil {

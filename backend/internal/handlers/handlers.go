@@ -19,6 +19,7 @@ import (
 	"motech-platform/backend/internal/config"
 	"motech-platform/backend/internal/models"
 	"motech-platform/backend/internal/netbird"
+	"motech-platform/backend/internal/update"
 )
 
 // Handler bundles dependencies shared by all endpoints.
@@ -27,11 +28,12 @@ type Handler struct {
 	Cfg *config.Config
 	Auth *auth.Manager
 	NB  *netbird.Client
+	Upd *update.Signer
 }
 
 // New builds a Handler.
-func New(db *sqlx.DB, cfg *config.Config, am *auth.Manager, nb *netbird.Client) *Handler {
-	return &Handler{DB: db, Cfg: cfg, Auth: am, NB: nb}
+func New(db *sqlx.DB, cfg *config.Config, am *auth.Manager, nb *netbird.Client, upd *update.Signer) *Handler {
+	return &Handler{DB: db, Cfg: cfg, Auth: am, NB: nb, Upd: upd}
 }
 
 // ---- helpers ----
@@ -863,12 +865,20 @@ func (h *Handler) AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	_ = h.DB.Get(&sshApplied, `SELECT COALESCE(ssh_applied,false) FROM netbird_links WHERE client_id=$1`, clientID)
 	applySSH := sshEnabled && !sshApplied
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	reply := map[string]any{
 		"disabled":       status == "disabled",
 		"rotate":         pendingRotate,
 		"install_pubkey": installPub,
 		"apply_ssh":      applySSH,
-	})
+	}
+	// Auto-update: advertise the current signed release (if configured). The
+	// agent verifies the Ed25519 signature + Authenticode + sha256 before applying.
+	if h.Upd != nil {
+		for k, v := range h.Upd.Advertise() {
+			reply[k] = v
+		}
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 // ---- small utils ----

@@ -76,3 +76,10 @@ _أضف دروساً جديدة أعلى كل قسم. حافظ على الإيج
 ## H-3: تدوير المفتاح أصبح آمناً للأجهزة offline — 2026-06-15
 - `[2026-06-15]` **الخطورة مؤكّدة:** RotateKey كان `DELETE FROM ssh_keys` للقديم فوراً ثم INSERT الجديد (rotated_at NULL). الجديد لا يصل الجهاز إلا في heartbeat تالٍ وفقط لو online → جهاز offline/نت ضعيف يبقى بلا مفتاح OpenSSH صالح (القديم انحذف، الجديد ما انركّب). NetBird SSH الأساسي ما يتأثر، لكن مسار المفتاح ينكسر + فقدان بيانات.
 - `[2026-06-15]` **الحل (atomic، مُختبَر E2E):** RotateKey يحوّل القديم `active=false` (rollback) بدل الحذف. AgentHeartbeat عند `rotated_ok=true` يفلِب rotated_at=now() للجديد **ثم** يحذف المفاتيح inactive (active=false). يحافظ على ثابت "مفتاح active واحد" الذي تعتمده استعلامات heartbeat. اختبار: rotate→القديم باقٍ inactive؛ heartbeat بلا ack→القديم باقٍ؛ heartbeat بـ ack→الجديد مؤكّد + القديم مُطهَّر.
+
+## التحديث الذاتي (Auto-Update) — مُنفّذ 2026-06-15
+- `[2026-06-15]` **تصميم استشاري (Opus 4.8):** backend-authoritative signed-manifest pull عبر الـ heartbeat. تحقّق ثلاثي قبل تشغيل أي exe: (1) HTTPS، (2) SHA-256، (3) توقيع Ed25519 من الباكند على version|sha256، (4) Authenticode على ويندوز (subject=Al-Abbasi + Valid). التصميم الكامل في planning/AUTOUPDATE_DESIGN.md.
+- `[2026-06-15]` **مفتاحان مستقلان:** Ed25519 (الباكند يصرّح بالهاش، خاص في .env UPDATE_SIGN_KEY، عام مضمّن في الـ agent) + Authenticode (Al-Abbasi بنى الـ exe). دفاع بعمق — اختراق أحدهما لا يكفي لتحديث مسموم.
+- `[2026-06-15]` **النسخة عبر ldflags:** `-X .../agent.Version=X.Y.Z` في build.sh (VERSION=2.0.0 افتراضياً). dev build لا يحدّث أبداً.
+- `[2026-06-15]` **swap على ويندوز:** لا يمكن استبدال exe جاري → الـ exe الجديد (المُتحقَّق) يُشغَّل بـ `--apply-update`: ينتظر خروج الأب → backup (.bak) → rename ذرّي (نفس المجلد) → إعادة تسجيل/تشغيل الـ Scheduled Task → التحقق أن الجديد يشتغل خلال 60s → rollback من .bak عند الفشل.
+- `[2026-06-15]` مُختبَر: التوقيع الصحيح مقبول، المُتلاعَب مرفوض، منطق النسخ (upgrade/same/dev) صحيح، البناء (linux+windows) نظيف. الـ swap الفعلي يحتاج اختبار ويندوز (CI).

@@ -18,6 +18,7 @@ import (
 	"motech-platform/backend/internal/handlers"
 	mtware "motech-platform/backend/internal/middleware"
 	"motech-platform/backend/internal/netbird"
+	"motech-platform/backend/internal/update"
 )
 
 func main() {
@@ -45,7 +46,8 @@ func main() {
 
 	seedAdmin(conn, am, cfg)
 
-	h := handlers.New(conn, cfg, am, nb)
+	upd := update.New(cfg.UpdateVersion, cfg.UpdateURL, cfg.UpdatePath, cfg.UpdateMinVer, cfg.UpdateSignKey)
+	h := handlers.New(conn, cfg, am, nb, upd)
 	r := chi.NewRouter()
 	r.Use(middleware.Logger, middleware.Recoverer)
 	if cfg.CORSOrigin != "" {

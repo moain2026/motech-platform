@@ -24,6 +24,15 @@ type Config struct {
 	SeedAdminPass    string
 	Env              string // "production" enables strict secret validation
 	CORSOrigin       string // if set, allow this cross-origin (else same-origin only)
+	// Auto-update: the backend advertises this release to agents. UpdateSignKey
+	// (base64 raw Ed25519 private key) signs the manifest. UpdateVersion/URL/Path
+	// describe the published installer; the SHA-256 is computed from UpdatePath at
+	// startup. Empty UpdateVersion disables auto-update advertising.
+	UpdateSignKey string
+	UpdateVersion string
+	UpdateURL     string
+	UpdatePath    string // local path to the published exe (to hash)
+	UpdateMinVer  string
 }
 
 // known weak/default values that MUST NOT be used in production.
@@ -50,6 +59,11 @@ func Load() (*Config, error) {
 		SeedAdminPass:   getOr("SEED_ADMIN_PASSWORD", "admin123"),
 		Env:             strings.ToLower(getOr("APP_ENV", "development")),
 		CORSOrigin:      os.Getenv("CORS_ORIGIN"),
+		UpdateSignKey:   os.Getenv("UPDATE_SIGN_KEY"),
+		UpdateVersion:   os.Getenv("UPDATE_VERSION"),
+		UpdateURL:       getOr("UPDATE_URL", "https://qfetmfdn.gensparkclaw.com/download/Abbasi_soft_V2.exe"),
+		UpdatePath:      getOr("UPDATE_PATH", "/var/www/motech/download/Abbasi_soft_V2.exe"),
+		UpdateMinVer:    os.Getenv("UPDATE_MIN_VERSION"),
 	}
 	if c.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required (set it in .env or the environment)")
