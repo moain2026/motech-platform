@@ -71,16 +71,14 @@ echo "==> md5"; md5sum "$OUT"/*.exe
 
 if [[ "$PUBLISH" == "1" ]]; then
   echo "==> publishing to $PUBDIR"
-  sudo cp "$OUT"/motech-setup.exe "$OUT"/motech-connect.exe "$OUT"/motech-connect-cli.exe "$PUBDIR/"
-  # The end-user installer (GUI) is published under the CURRENT release name.
-  # Virgin F2 = the second integrated release (2026-06-15): H-3 rotation fix,
-  # security hardening, forced-admin, NetBird service hardening, auto-hide,
-  # sync-later self-heal. Keep Alabbasi_soft.exe as a stable alias too.
-  sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Abbasi_Soft_Virgin_F2.exe"
-  sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Alabbasi_soft.exe"
-  # Remove the STALE old installer that still served a 2026-06-09 build.
-  sudo rm -f "$PUBDIR/Alabbasi.exe" 2>/dev/null || true
-  sudo chmod 755 "$PUBDIR"/*.exe
+  # ONE end-user app, ONE name: Abbasi_soft_b2.exe (b2 = version 2). This is the
+  # only file a client ever downloads/installs. We remove every legacy/duplicate
+  # name so there is no confusion about "which exe".
+  sudo rm -f "$PUBDIR"/Alabbasi.exe "$PUBDIR"/Alabbasi_soft.exe \
+             "$PUBDIR"/Abbasi_Soft_Virgin_F2.exe "$PUBDIR"/motech-connect.exe \
+             "$PUBDIR"/motech-setup.exe "$PUBDIR"/motech-connect-cli.exe 2>/dev/null || true
+  sudo cp "$OUT/motech-connect.exe" "$PUBDIR/Abbasi_soft_b2.exe"
+  sudo chmod 755 "$PUBDIR"/Abbasi_soft_b2.exe
   echo "published:"; ls -la "$PUBDIR"/*.exe
 fi
 echo "==> done"
