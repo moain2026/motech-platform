@@ -47,12 +47,22 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 }
 
 // randToken returns a URL-safe random token and its sha256 hex hash.
+//
+// H-5 (2026-06-15): previously only 12 of the 36 hex chars (6 of 18 bytes = 48
+// bits) were actually used in the issued token — the rest were discarded,
+// silently weakening a URL-exposed one-time secret. Now we use the FULL 18
+// bytes (144 bits) formatted as 6 readable groups, and hash exactly what we
+// issue.
 func randToken() (plain, hash string) {
 	b := make([]byte, 18)
 	_, _ = rand.Read(b)
-	plain = hex.EncodeToString(b)
-	// format as XXXX-XXXX-XXXX for readability
-	formatted := plain[0:4] + "-" + plain[4:8] + "-" + plain[8:12]
+	hexs := hex.EncodeToString(b) // 36 hex chars
+	// group as XXXX-XXXX-...-XXXX (9 groups of 4) for readability; all 36 chars used
+	var parts []string
+	for i := 0; i < len(hexs); i += 4 {
+		parts = append(parts, hexs[i:i+4])
+	}
+	formatted := strings.Join(parts, "-")
 	sum := sha256.Sum256([]byte(formatted))
 	return formatted, hex.EncodeToString(sum[:])
 }
@@ -305,6 +315,30 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "name is required")
 		return
 	}
+
+	// H-4 (2026-06-15): do all slow work (keygen, AES encrypt, and the NetBird
+	// HTTP call) BEFORE opening the DB transaction. Previously the 15s-timeout
+	// NetBird call ran inside the tx, holding a pooled Postgres connection open
+	// and risking pool exhaustion during bulk onboarding. Now the tx only wraps
+	// fast local INSERTs.
+	pubLine, privPEM, kerr := generateKeypair("motech-" + req.Name)
+	if kerr != nil {
+		writeErr(w, http.StatusInternalServerError, "keygen: "+kerr.Error())
+		return
+	}
+	privEnc, kerr := auth.Encrypt(h.Cfg.MasterKey, []byte(privPEM))
+	if kerr != nil {
+		writeErr(w, http.StatusInternalServerError, "encrypt key: "+kerr.Error())
+		return
+	}
+	// NetBird setup key (mock or live) — network I/O, kept OUTSIDE the tx.
+	sk, err := h.NB.CreateSetupKey("motech-" + req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "netbird: "+err.Error())
+		return
+	}
+	plain, hash := randToken()
+
 	tx, err := h.DB.Beginx()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -322,7 +356,6 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	plain, hash := randToken()
 	_, err = tx.Exec(
 		`INSERT INTO setup_tokens (client_id, token_hash, expires_at)
 		 VALUES ($1,$2,$3)`, clientID, hash, time.Now().Add(24*time.Hour))
@@ -331,21 +364,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Backend-generated SSH keypair: private key encrypted at rest (AES-256-GCM),
-	// public key handed to the agent to install in authorized_keys.
-	pubLine, privPEM, kerr := generateKeypair("motech-" + req.Name)
-	if kerr != nil {
-		writeErr(w, http.StatusInternalServerError, "keygen: "+kerr.Error())
-		return
-	}
-	privEnc, kerr := auth.Encrypt(h.Cfg.MasterKey, []byte(privPEM))
-	if kerr != nil {
-		writeErr(w, http.StatusInternalServerError, "encrypt key: "+kerr.Error())
-		return
-	}
-	// rotated_at set NOW: this key was generated server-side and is the current
-	// active key (the agent just needs to install the public part; it does not
-	// need to generate its own anymore).
+	// rotated_at set NOW: server-generated active key (agent installs the public
+	// part; it does not generate its own).
 	_, err = tx.Exec(
 		`INSERT INTO ssh_keys (client_id, active, public_key, private_key_enc, rotated_at)
 		 VALUES ($1,true,$2,$3,now())`, clientID, pubLine, privEnc)
@@ -354,12 +374,6 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// NetBird setup key (mock or live)
-	sk, err := h.NB.CreateSetupKey("motech-" + req.Name)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "netbird: "+err.Error())
-		return
-	}
 	_, err = tx.Exec(
 		`INSERT INTO netbird_links (client_id, setup_key_ref, setup_key_full) VALUES ($1,$2,$3)`,
 		clientID, sk.ID, sk.Key)
@@ -459,17 +473,12 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 	}
 	var pubKey string
 	_ = h.DB.Get(&pubKey, `SELECT COALESCE(public_key,'') FROM ssh_keys WHERE client_id=$1 AND active=true LIMIT 1`, id)
-	var privEnc []byte
-	_ = h.DB.Get(&privEnc, `SELECT private_key_enc FROM ssh_keys WHERE client_id=$1 AND active=true LIMIT 1`, id)
-	privKey := ""
-	if len(privEnc) > 0 {
-		if dec, err := auth.Decrypt(h.Cfg.MasterKey, privEnc); err == nil {
-			privKey = string(dec)
-		}
-	}
-	// NOTE: intentionally NO activity log here. This is a GET that fires on every
-	// modal open / refresh, so logging "copied" here inflated the feed with phantom
-	// rows. Real copy actions are recorded via the dedicated CopyEvent endpoint.
+	// SECURITY (C-1, 2026-06-15): the decrypted SSH PRIVATE KEY is intentionally
+	// NOT loaded or returned here. Connection is a GET that fires on every modal
+	// open/refresh, so returning the private key made bulk fleet-key theft trivial
+	// from a single admin token / XSS, with no audit trail. Primary access is
+	// keyless NetBird SSH. The OpenSSH-key fallback is fetched via the dedicated
+	// /private-key endpoint (logged). NOTE: no activity log here — GET != copy.
 
 	// Primary access = NetBird's BUILT-IN SSH (machine-identity). It works over
 	// the mesh on the standard port, needs NO private key file, and avoids the
@@ -504,16 +513,13 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 		"الجهاز: " + c.Name + " | المستخدم: " + user + " | NetBird IP: " + ip,
 	}, "\n")
 
-	// A single copy-paste block. Primary: netbird ssh. Fallback: OpenSSH+key.
+	// A single copy-paste block — keyless NetBird SSH only. The OpenSSH private
+	// key is NOT embedded here (C-1); if needed, fetch it via /private-key (logged).
 	ready := strings.Join([]string{
 		"# === الطريقة الموصى بها: NetBird SSH المدمج (بلا مفتاح) ===",
 		nbssh + " '<command>'",
 		"",
-		"# === بديل: OpenSSH بالمفتاح الخاص ===",
-		"cat > " + keyFile + " <<'MOTECH_KEY'",
-		strings.TrimRight(privKey, "\n"),
-		"MOTECH_KEY",
-		"chmod 600 " + keyFile,
+		"# === بديل (يحتاج المفتاح الخاص): اطلبه من زر «المفتاح الخاص» في اللوحة (يُسجَّل) ===",
 		"ssh -i " + keyFile + " -o StrictHostKeyChecking=no " + user + "@" + ip,
 	}, "\n")
 
@@ -521,13 +527,12 @@ func (h *Handler) Connection(w http.ResponseWriter, r *http.Request) {
 		"ip":           ip,
 		"user":         user,
 		"public_key":   pubKey,
-		"private_key":  privKey,
 		"key_file":     keyFile,
 		"netbird_ssh":   nbssh,
 		"agent_prompt":  agentPrompt,
 		"ssh":           "ssh -i " + keyFile + " " + user + "@" + ip,
 		"ready":         ready,
-		"note":         "الأساس: NetBird SSH المدمج (machine-identity، بلا مفتاح). يتطلب تفعيل ssh_enabled للجهاز + الاتصال من جهاز منضمّ لنفس شبكة NetBird.",
+		"note":         "الأساس: NetBird SSH المدمج (machine-identity، بلا مفتاح). المفتاح الخاص يُطلب منفصلاً عبر زر «المفتاح الخاص» (يُسجَّل في سجل العمليات).",
 	})
 }
 
@@ -719,17 +724,29 @@ func (h *Handler) AgentRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "invalid token")
 		return
 	}
-	if st.UsedAt != nil {
-		writeErr(w, http.StatusConflict, "token already used")
-		return
-	}
 	if time.Now().After(st.ExpiresAt) {
 		writeErr(w, http.StatusGone, "token expired")
 		return
 	}
 	now := time.Now()
-	_, _ = h.DB.Exec(`UPDATE setup_tokens SET used_at=$1 WHERE id=$2`, now, st.ID)
-	_, _ = h.DB.Exec(`UPDATE clients SET status='online', last_seen=$1, updated_at=now() WHERE id=$2`, now, st.ClientID)
+	// M-1 (2026-06-15): atomic one-time burn. The UPDATE only succeeds if the
+	// token is still unused (used_at IS NULL); RowsAffected==0 means a concurrent
+	// request already consumed it (or it was used before). This closes the
+	// check-then-set race where two parallel registers could both pass the
+	// earlier `if st.UsedAt != nil` check and both get a long-lived agent token.
+	res, burnErr := h.DB.Exec(`UPDATE setup_tokens SET used_at=$1 WHERE id=$2 AND used_at IS NULL`, now, st.ID)
+	if burnErr != nil {
+		log.Printf("AgentRegister: burn token: %v", burnErr)
+		writeErr(w, http.StatusInternalServerError, "token error")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeErr(w, http.StatusConflict, "token already used")
+		return
+	}
+	if _, err := h.DB.Exec(`UPDATE clients SET status='online', last_seen=$1, updated_at=now() WHERE id=$2`, now, st.ClientID); err != nil {
+		log.Printf("AgentRegister: set client online: %v", err)
+	}
 
 	var setupKey string
 	_ = h.DB.Get(&setupKey, `SELECT COALESCE(setup_key_full,'') FROM netbird_links WHERE client_id=$1`, st.ClientID)
@@ -739,7 +756,10 @@ func (h *Handler) AgentRegister(w http.ResponseWriter, r *http.Request) {
 	var pubKey string
 	_ = h.DB.Get(&pubKey, `SELECT COALESCE(public_key,'') FROM ssh_keys WHERE client_id=$1 AND active=true LIMIT 1`, st.ClientID)
 
-	agentTok, _ := h.Auth.Issue(st.ClientID, "agent", 365*24*time.Hour)
+	// C-3 (2026-06-15): agent token TTL reduced from 365d to 90d to bound the
+	// blast radius of a token stolen off a branch endpoint. (Full revocation /
+	// refresh is a larger follow-up tracked in CONSULTANT_REVIEW.)
+	agentTok, _ := h.Auth.Issue(st.ClientID, "agent", 90*24*time.Hour)
 	h.logActivity("agent", "agent.register", &st.ClientID, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent_token":      agentTok,

@@ -5,6 +5,8 @@ package config
 
 import (
 	"bufio"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -69,8 +71,14 @@ func (c *Config) validate() error {
 	if c.JWTSecret == defaultJWTSecret || len(c.JWTSecret) < 24 {
 		weak = append(weak, "JWT_SECRET (use a long random value, >=24 chars)")
 	}
-	if c.MasterKey == defaultMasterKey || len(c.MasterKey) < 24 {
-		weak = append(weak, "MOTECH_KEY_ENCRYPTION_KEY (use a strong 32-byte value)")
+	// C-2 (2026-06-15): MASTER_KEY must be high-entropy, not a human passphrase.
+	// We require it to DECODE (base64 or hex) to exactly 32 bytes of CSPRNG
+	// entropy. A bare passphrase (even >=24 chars) is offline-bruteforceable if
+	// the ciphertext DB ever leaks, so we reject it in production.
+	if c.MasterKey == defaultMasterKey {
+		weak = append(weak, "MOTECH_KEY_ENCRYPTION_KEY (do not use the built-in default)")
+	} else if !isStrong32ByteKey(c.MasterKey) {
+		weak = append(weak, "MOTECH_KEY_ENCRYPTION_KEY (must be 32 random bytes, base64 or hex encoded — generate: openssl rand -base64 32)")
 	}
 	if c.SeedAdminPass == "admin123" {
 		weak = append(weak, "SEED_ADMIN_PASSWORD (change the default)")
@@ -81,8 +89,29 @@ func (c *Config) validate() error {
 	if prod {
 		return fmt.Errorf("insecure configuration in production — fix: %s", strings.Join(weak, "; "))
 	}
-	fmt.Printf("WARNING: insecure default config (OK for dev, MUST fix for production): %s\n", strings.Join(weak, "; "))
+	fmt.Printf("WARNING: insecure config (OK for dev, MUST fix before production — set APP_ENV=production to enforce): %s\n", strings.Join(weak, "; "))
 	return nil
+}
+
+// isStrong32ByteKey reports whether s decodes (base64 std/url or hex) to exactly
+// 32 bytes. This proves the operator supplied real key material rather than a
+// guessable passphrase. (Note: the runtime still sha256's the master for the
+// AES key — see crypto.go — so encoding here is a policy gate, not the KDF.)
+func isStrong32ByteKey(s string) bool {
+	s = strings.TrimSpace(s)
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return true
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return true
+	}
+	if b, err := base64.URLEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return true
+	}
+	if b, err := hex.DecodeString(s); err == nil && len(b) == 32 {
+		return true
+	}
+	return false
 }
 
 // NetbirdMock reports whether NetBird runs in mock mode (no real token).

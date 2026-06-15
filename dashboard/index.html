@@ -374,8 +374,12 @@
         </div>
         <div class="bg-slate-50 dark:bg-slate-800 rounded-xl p-3"><div class="flex items-center justify-between mb-1"><span class="text-xs text-slate-400">أمر SSH جاهز</span><button @click="copy(conn.ssh)" class="text-xs text-brand-500">نسخ الأمر</button></div><code class="block font-mono text-xs text-brand-700 dark:text-brand-100 break-all" x-text="conn.ssh"></code></div>
         <div class="bg-slate-50 dark:bg-slate-800 rounded-xl p-3">
-          <div class="flex items-center justify-between mb-1"><span class="text-xs text-slate-400">المفتاح الخاص (Private Key)</span><button @click="copy(conn.private_key)" class="text-xs text-brand-500">نسخ المفتاح</button></div>
-          <pre class="font-mono text-[10px] leading-tight text-slate-500 dark:text-slate-400 max-h-24 overflow-y-auto whitespace-pre-wrap break-all" x-text="conn.private_key"></pre>
+          <div class="flex items-center justify-between mb-1"><span class="text-xs text-slate-400">المفتاح الخاص (Private Key)</span>
+            <button x-show="!conn.private_key" @click="revealKey()" class="text-xs text-amber-600 font-bold">🔑 إظهار المفتاح (يُسجَّل)</button>
+            <button x-show="conn.private_key" @click="copy(conn.private_key)" class="text-xs text-brand-500">نسخ المفتاح</button>
+          </div>
+          <p x-show="!conn.private_key" class="text-[10px] text-slate-400">الأساس هو NetBird SSH بلا مفتاح. المفتاح الخاص حسّاس — يُجلب عند الطلب فقط ويُسجَّل في سجل العمليات.</p>
+          <pre x-show="conn.private_key" class="font-mono text-[10px] leading-tight text-slate-500 dark:text-slate-400 max-h-24 overflow-y-auto whitespace-pre-wrap break-all" x-text="conn.private_key"></pre>
         </div>
         <div class="bg-accent-50 dark:bg-accent-600/10 border border-accent-500/30 rounded-xl p-3">
           <div class="flex items-center justify-between mb-1"><span class="text-xs font-bold text-accent-600">⚡ بلوك جاهز للصق في وكيل AI</span><button @click="copy(conn.ready)" class="text-xs text-accent-600 font-bold">نسخ الكل</button></div>
@@ -565,6 +569,18 @@ function app(){
         const r=await this.authFetch('/api/clients/'+c.id+'/connection');
         if(!r.ok){this.toast('تعذّر جلب معلومات الاتصال','error');return}
         const j=await r.json(); j.name=c.name; j.id=c.id; this.conn=j;
+      }catch(e){this.toast('خطأ في الاتصال','error')}
+    },
+    // revealKey fetches the decrypted private key on demand from the dedicated
+    // (audit-logged) endpoint. The connection modal no longer ships the key by
+    // default — this keeps bulk key exposure out of the always-on GET.
+    async revealKey(){
+      if(!this.conn||!this.conn.id)return;
+      try{
+        const r=await this.authFetch('/api/clients/'+this.conn.id+'/private-key');
+        if(!r.ok){this.toast('تعذّر جلب المفتاح','error');return}
+        const j=await r.json(); this.conn.private_key=j.private_key;
+        this.toast('تم إظهار المفتاح (سُجّل في السجل)','info');
       }catch(e){this.toast('خطأ في الاتصال','error')}
     },
     async rotate(c){try{await this.authFetch('/api/clients/'+c.id+'/rotate-key',{method:'POST'});this.toast('تم طلب تدوير المفتاح','info');this.refresh()}catch(e){}},
