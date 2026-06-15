@@ -229,10 +229,15 @@ func (a *Agent) JoinNetbird() error {
 			if err2 != nil {
 				return fmt.Errorf("netbird up: %w (%s)", err2, string(out2))
 			}
+			a.hardenNetbirdService()
 			return nil
 		}
 		return fmt.Errorf("netbird up: %w (%s)", err, string(out))
 	}
+	// Connection is up. Harden the NetBird Windows service so it auto-starts at
+	// boot and auto-restarts if stopped — an employee closing the tray app (or even
+	// stopping the service) can no longer drop our access to the branch machine.
+	a.hardenNetbirdService()
 	return nil
 }
 
