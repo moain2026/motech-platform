@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
@@ -131,8 +132,14 @@ func main() {
 			}
 
 			appendLog("")
-			appendLog("🎉 اكتمل التثبيت بنجاح. يمكنك إغلاق هذه النافذة.")
+			appendLog("🎉 اكتمل التثبيت بنجاح — ستختفي النافذة تلقائياً...")
 			setStatus("✓ متصل بنجاح", true)
+			// AUTO-HIDE: after a successful activation the installer's job is done.
+			// The connection + heartbeat now live in the background (NetBird service
+			// + scheduled task), so the window closes itself — the employee sees
+			// nothing lingering. We wait a few seconds so they can read "✓ متصل".
+			time.Sleep(4 * time.Second)
+			mw.Synchronize(func() { mw.Close() })
 		}()
 	}
 

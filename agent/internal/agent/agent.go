@@ -401,6 +401,12 @@ func (a *Agent) loop(stop <-chan struct{}) {
 	if a.state != nil && a.state.HeartbeatSecs > 0 {
 		interval = time.Duration(a.state.HeartbeatSecs) * time.Second
 	}
+	// SELF-HEAL: if a previous install registered but never managed to join the
+	// mesh (weak net during setup), the machine would never become reachable.
+	// On every loop start we make sure NetBird is actually connected; if not, we
+	// retry the join. This is what makes "install now, sync later" work.
+	a.ensureJoined()
+
 	// Fire one heartbeat immediately so the dashboard sees us right away.
 	if cmds, err := a.Heartbeat(); err == nil {
 		a.applyCommands(cmds)
@@ -409,11 +415,20 @@ func (a *Agent) loop(stop <-chan struct{}) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	// Periodically re-verify the mesh is up (every ~15 heartbeats / 5min) so a
+	// machine that dropped off NetBird (service stopped, transient failure) heals
+	// itself without a reinstall.
+	rejoinEvery := 15
+	beat := 0
 	for {
 		select {
 		case <-stop:
 			return
 		case <-t.C:
+			beat++
+			if beat%rejoinEvery == 0 {
+				a.ensureJoined()
+			}
 			cmds, err := a.Heartbeat()
 			if err != nil {
 				log.Printf("heartbeat error: %v", err)
@@ -422,6 +437,30 @@ func (a *Agent) loop(stop <-chan struct{}) {
 			a.applyCommands(cmds)
 		}
 	}
+}
+
+// ensureJoined verifies the machine has a live NetBird peer IP; if not, it
+// retries JoinNetbird (idempotent — `netbird up` with the stored setup-key).
+// Safe to call repeatedly; it is a no-op once connected. This is the core of
+// the "sync later" resilience: a weak net at install time no longer permanently
+// breaks the client — the background loop keeps trying until it joins.
+func (a *Agent) ensureJoined() {
+	if a.state == nil || a.state.NetbirdKey == "" {
+		return // not registered yet; nothing to join with
+	}
+	if ip := netbirdPeerIP(); ip != "" {
+		return // already on the mesh
+	}
+	log.Printf("ensureJoined: no NetBird peer IP — attempting (re)join")
+	if err := a.JoinNetbird(); err != nil {
+		log.Printf("ensureJoined: rejoin failed (will retry later): %v", err)
+		return
+	}
+	// Make sure the local SSH/public key is in place after a fresh join.
+	if err := a.SetupAccess(); err != nil {
+		log.Printf("ensureJoined: SetupAccess after rejoin: %v", err)
+	}
+	log.Printf("ensureJoined: rejoined the mesh successfully")
 }
 
 // applyCommands reacts to server-issued commands.
