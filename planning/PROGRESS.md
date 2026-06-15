@@ -242,3 +242,10 @@
 - أُصلح فوراً: C-1 (تسريب المفتاح عبر Connection)، C-2 (تحقّق MASTER_KEY 32 بايت)، C-3 (توكن وكيل 90d)، H-4 (NetBird خارج tx)، H-5 (entropy التوكن 144 بت)، M-1/M-2 (burn ذرّي + تسجيل الأخطاء).
 - اللوحة: المفتاح الخاص يُجلب عند الطلب فقط عبر زر (مُسجَّل). تحقّق بصري ✓.
 - build/vet/test نظيف، live tests تمر، git مدفوع.
+
+## 2026-06-15 (تسمية النسخة + تنظيف روابط التحميل)
+- النسخة الجديدة المتكاملة (H-3 + الأمان + elevation + service hardening + auto-hide + sync-later) سُمّيت **Abbasi_Soft_Virgin_F2.exe**.
+- روابط التحميل محدّثة في: setup_page.go (DownloadURL + download attr)، dashboard installerURL، handlers.go installer field، build.sh.
+- **حُذف الملف القديم البايت `Alabbasi.exe`** (كان يخدم بناء 9 يونيو) → الآن 404.
+- روابط حيّة مؤكّدة: Virgin_F2 (200)، Alabbasi_soft alias (200)، motech-connect (200)، Alabbasi.exe (404 ✓).
+- صفحة التثبيت + استجابة الإنشاء تشيران للاسم الجديد. التوقيع: verified (1 signature).
