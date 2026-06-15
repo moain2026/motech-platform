@@ -27,6 +27,18 @@ func main() {
 	// window). Without this, the task would try to open a GUI in Session 0 and
 	// the heartbeat would never run — making the dashboard show the client as
 	// offline even though NetBird SSH works. Handle run/register before any GUI.
+	// ELEVATION GUARD: the interactive installer MUST run as Administrator
+	// (installs a Windows service, writes ProgramData, configures SSH/firewall,
+	// joins NetBird). The manifest already requests it via UAC; this is a runtime
+	// fallback that re-launches elevated if we somehow started without admin.
+	// We skip it for the headless `run` path (the service is already SYSTEM/admin)
+	// to avoid a UAC loop in Session 0.
+	if !(len(os.Args) >= 2 && os.Args[1] == "run") {
+		if agent.EnsureElevated() {
+			return // an elevated copy was launched; this unelevated one exits.
+		}
+	}
+
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
 		case "run":

@@ -47,3 +47,8 @@ _أضف دروساً جديدة أعلى كل قسم. حافظ على الإيج
 - `[2026-06-15]` **fail-fast للأسرار:** `config.validate()` يرفض التشغيل في `APP_ENV=production` لو `JWT_SECRET`/`MASTER_KEY` ضعيفة/افتراضية. dev يحذّر فقط. مُختبَر.
 - `[2026-06-15]` **سجل النشاط:** `Connection` (GET) كان يسجّل "نسخ" عند كل فتح modal → ضخّم السجل. الحل: فصل العرض (GET، بلا تسجيل) عن النسخ الحقيقي (POST `/connection/copied` من زر النسخ). مُختبَر: فتح modal لا يزيد العداد، الضغط على نسخ يزيده +1.
 - `[2026-06-15]` **درس:** لا تُعالج "خطأ" قبل إثباته بالبيانات — مفاتيح pending-rotation بدت عالقة لكنها صحيحة لعملاء pending (تنتظر أول تثبيت). فحص الـ DB منع لمساً خاطئاً كان سيكسر التسجيل.
+
+## التثبيت كـ Administrator + اختبار E2E حيّ — 2026-06-15
+- `[2026-06-15]` **إجبار Administrator:** الـ GUI installer كان أصلاً فيه `requireAdministrator` في الـ manifest (مدمج في .syso، مؤكَّد بـ strings على الـ exe → UAC يطلب الرفع). أضفت طبقة ثانية: `EnsureElevated()` (runtime) تتحقق من token elevation وتعيد تشغيل نفسها بـ ShellExecuteW verb=runas لو لم تكن مرفوعة. تُتخطّى لمسار `run` الخلفي (الخدمة SYSTEM أصلاً) لتجنّب حلقة UAC في Session 0.
+- `[2026-06-15]` **E2E حيّ مؤكَّد:** create client → register (linux agent على VM، NetBird Already connected) → heartbeat يبلّغ peer_id → connection يعرض IP حقيقي + `netbird ssh` صحيح + ssh_enabled/applied=t. التعطيل: الباكند يستدعي DeletePeer (مرئي باللوق)، يعالج "peer not found" بأمان، status→disabled. صلاحية DELETE على NetBird مؤكَّدة (404 لا 403).
+- `[2026-06-15]` **سلوك مرصود:** عند فشل DeletePeer، `peer_id/ssh_*` لا تُمسح (تُمسح فقط في فرع النجاح) — صحيح لـ peer حقيقي، آمن للفشل. ⚠️ peer الـ VM = `genspark-vm` (100.95.239.254 وقتها) — لا تعطّل عميلاً يحمل IP الـ VM وإلا يُحذف peer الـ VM نفسه.
