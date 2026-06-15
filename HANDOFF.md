@@ -1,7 +1,36 @@
 # 🚀 HANDOFF — Motech Platform
 
 > **ملف التسليم الموحّد.** أي جلسة/حساب/بيئة جديدة تبدأ من هنا. اقرأ هذا الملف أولاً، ثم اتبع الروابط.
-> آخر تحديث: 2026-06-09
+> آخر تحديث: **2026-06-15**
+
+---
+
+## ⭐ تحديث جلسة 2026-06-15 (اقرأه أولاً — أحدث شغل)
+
+### أُنجز اليوم (كله على فرع `main`، مدفوع، مُختبَر live + Windows CI)
+1. **إصلاح جوهري:** معلومات الاتصال (IP/المفاتيح) ما كانت تظهر بالداش بورد. السبب: struct `models.NetbirdLink` ناقص عمودي `ssh_enabled`/`ssh_applied` (migrations 004/005) → `SELECT *` يفشل بصمت → `peer_id` nil. أُصلح + أُضيف helper `getNetbirdLink`.
+2. **تدقيق أمني** (وكيلان Opus 4.8): أُصلح — منع تسريب المفتاح الخاص عبر `Connection` GET (الآن عبر `/private-key` المُسجَّل + زر «إظهار المفتاح»)؛ MASTER_KEY 32 بايت في الإنتاج؛ توكن الوكيل 365→90 يوم؛ NetBird API خارج الـ tx؛ entropy التوكن 144 بت؛ burn ذرّي؛ rate-limit على login (5/دقيقة/IP).
+3. **مرونة الـ agent:** إجبار Administrator (`EnsureElevated` + manifest)، تصليب خدمة NetBird (auto-start + auto-restart)، الاختفاء التلقائي بعد التثبيت، `ensureJoined()` self-heal (يعيد الانضمام كل 5 دقائق لو انقطع — يحل ضعف النت وقت التثبيت).
+4. **H-3:** التدوير ما عاد يحذف المفتاح القديم فوراً (كان يقفل أجهزة offline). الآن القديم active=false (rollback) ويُحذف فقط بعد تأكيد الوكيل. مُختبَر E2E.
+5. **اسم التطبيق موحّد:** **`Abbasi_soft_V2.exe`** فقط (كل الأسماء القديمة → 404). يُخدّم من `/var/www/motech/download/`.
+6. **🆕 التحديث الذاتي (Auto-Update):** الباكند يعلن مانيفست موقّع (Ed25519) في الـ heartbeat؛ الوكيل يتحقق HTTPS + SHA-256 + Ed25519 + Authenticode قبل أي استبدال؛ swap على ويندوز عبر `--apply-update` helper (backup + rename ذرّي + إعادة تشغيل المهمة + rollback). النسخة الحالية **2.0.0**. التصميم: `planning/AUTOUPDATE_DESIGN.md`.
+   - **مفاتيح:** `UPDATE_SIGN_KEY` (Ed25519 خاص) في `backend/.env`؛ العام مضمّن في `agent/internal/agent/version.go`. config: `UPDATE_VERSION/URL/PATH/MIN_VERSION`.
+   - **بناء بنسخة:** `cd agent && VERSION=2.0.1 ./build.sh` (يحقن Version عبر ldflags) ثم حدّث `UPDATE_VERSION` في `.env` + `systemctl --user restart motech-backend`.
+   - ⚠️ الأجهزة القديمة (نسخة dev) تحتاج تثبيت يدوي **مرة أخيرة** بـ 2.0.0 لتدخل دورة التحديث؛ بعدها تلقائي.
+7. **CI:** `.github/workflows/win-e2e.yml` فيه job `backend-ci` (linux build/vet/test) + `windows-e2e` (ويندوز حقيقي). تشغيل: `GH_TOKEN=<git cred> gh workflow run win-e2e.yml -R moain2026/motech-platform -f mode=build`.
+8. **فرع `virgin-one`** = النسخة الأصلية قبل تعديلات اليوم (محفوظ).
+
+### درس تشغيلي حرج
+- systemd يشغّل البايناري `backend/server`. `go build ./...` يتحقق فقط. بعد أي تعديل: `cd backend && go build -o server ./cmd/server && systemctl --user restart motech-backend`.
+
+### بيانات الدخول
+- الداش بورد: `moain2026@gmail.com` / `moain2026`.
+
+### التالي المقترح
+- اختبار دورة تحديث ذاتي كاملة (نشر 2.0.1 ومتابعة جهاز يحدّث نفسه) · تنظيف peers `runnervm…` القديمة من NetBird · باقي التحسينات (revocation كامل لتوكن الوكيل، cache للـ peers، schema_migrations).
+
+### المراجع الجديدة
+`planning/AUDIT_2026-06-15.md` · `planning/CONSULTANT_REVIEW_2026-06-15.md` · `planning/RISK_ANALYSIS.md` · `planning/AUTOUPDATE_DESIGN.md`
 
 ---
 
